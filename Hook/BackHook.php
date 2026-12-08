@@ -17,6 +17,7 @@ use AdminComment\AdminComment;
 use AdminComment\Form\AdminCommentCreateForm;
 use AdminComment\Form\AdminCommentUpdateForm;
 use AdminComment\Model\AdminCommentQuery;
+use Propel\Runtime\ActiveQuery\Criteria;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Event\Hook\HookRenderBlockEvent;
 use Thelia\Core\Event\Hook\HookRenderEvent;
@@ -174,36 +175,52 @@ class BackHook extends BaseHook
     public function onListHeader(HookRenderEvent $event): void
     {
         $event->add(
-            "<td class='text-center'>"
-            . Translator::getInstance()->trans('Comment', [], AdminComment::MESSAGE_DOMAIN)
-            . "</td>"
+            '<th scope="col" class="text-center">'
+            . htmlspecialchars(Translator::getInstance()->trans('Comment', [], AdminComment::MESSAGE_DOMAIN), \ENT_QUOTES)
+            . '</th>'
         );
     }
 
+    /**
+     * The number of comments of the order, and their texts on hover, newest first, each with its author. The order
+     * comes as order_id, as the Smarty list passed it, or as the row_id of the data table of the orders.
+     */
     public function onListRow(HookRenderEvent $event): void
     {
-        $key = null;
+        $orderId = (int) ($event->getArgument('order_id')
+            ?? ('orders' === $event->getArgument('table_id') ? $event->getArgument('row_id') : 0));
 
-        if (false !== strpos($event->getCode(), 'orders.table-row')) {
-            $key = 'order';
-        }
-
-        $count = 0;
-
-        if ($key) {
-            $count = AdminCommentQuery::create()
-                ->filterByElementKey($key)
-                ->filterByElementId($event->getArgument($key . '_id'))
-                ->count();
-        }
+        $comments = 0 === $orderId ? [] : AdminCommentQuery::create()
+            ->filterByElementKey('order')
+            ->filterByElementId($orderId)
+            ->leftJoinWithAdmin()
+            ->orderByCreatedAt(Criteria::DESC)
+            ->orderById(Criteria::DESC)
+            ->find();
 
         $counter = '';
 
-        if ($count > 0) {
-            $counter = "<span class='badge text-bg-warning'>$count</span>";
+        if (\count($comments) > 0) {
+            $lines = [];
+
+            foreach ($comments as $comment) {
+                if ('' === trim((string) $comment->getComment())) {
+                    continue;
+                }
+
+                $author = $comment->getAdmin();
+                $lines[] = (null === $author ? '' : '[' . mb_substr((string) $author->getFirstname(), 0, 1) . '. ' . $author->getLastname() . '] ')
+                    . $comment->getComment();
+            }
+
+            $counter = \sprintf(
+                '<span class="badge text-bg-warning" data-testid="admin-comment-count"%s>%d</span>',
+                [] === $lines ? '' : ' title="' . htmlspecialchars(implode("\n", $lines), \ENT_QUOTES) . '"',
+                \count($comments)
+            );
         }
 
-        $event->add("<td class='text-center'>$counter</td>");
+        $event->add('<td class="text-center">' . $counter . '</td>');
     }
 
     protected function getParameters(HookRenderEvent $event): array
