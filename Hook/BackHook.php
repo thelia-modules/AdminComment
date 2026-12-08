@@ -17,6 +17,8 @@ use AdminComment\AdminComment;
 use AdminComment\Form\AdminCommentCreateForm;
 use AdminComment\Form\AdminCommentUpdateForm;
 use AdminComment\Model\AdminCommentQuery;
+use Propel\Runtime\ActiveQuery\Criteria;
+use Thelia\Model\AdminQuery;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Event\Hook\HookRenderBlockEvent;
 use Thelia\Core\Event\Hook\HookRenderEvent;
@@ -174,36 +176,78 @@ class BackHook extends BaseHook
     public function onListHeader(HookRenderEvent $event): void
     {
         $event->add(
-            "<td class='text-center'>"
-            . Translator::getInstance()->trans('Comment', [], AdminComment::MESSAGE_DOMAIN)
-            . "</td>"
+            '<th scope="col" class="text-center">'
+            . self::escape(Translator::getInstance()->trans('Comment', [], AdminComment::MESSAGE_DOMAIN))
+            . '</th>'
         );
     }
 
+    /**
+     * Number of comments of the order, and the comments themselves on hover, the most recent first.
+     * The Twig order list passes the order as row_id, the Smarty one as order_id.
+     */
     public function onListRow(HookRenderEvent $event): void
     {
-        $key = null;
+        $orderId = $event->getArgument('order_id') ?? $event->getArgument('row_id');
+        if (!is_numeric($orderId)) {
+            $event->add('<td class="text-center"></td>');
 
-        if (false !== strpos($event->getCode(), 'orders.table-row')) {
-            $key = 'order';
+            return;
         }
 
-        $count = 0;
+        $comments = AdminCommentQuery::create()
+            ->filterByElementKey('order')
+            ->filterByElementId((int) $orderId)
+            ->orderByCreatedAt(Criteria::DESC)
+            ->orderById(Criteria::DESC)
+            ->find();
 
-        if ($key) {
-            $count = AdminCommentQuery::create()
-                ->filterByElementKey($key)
-                ->filterByElementId($event->getArgument($key . '_id'))
-                ->count();
+        $count = \count($comments);
+        if ($count === 0) {
+            $event->add('<td class="text-center"></td>');
+
+            return;
         }
 
-        $counter = '';
-
-        if ($count > 0) {
-            $counter = "<span class='badge text-bg-warning'>$count</span>";
+        // Authors read apart, in one query: a join would hydrate an empty Admin for a comment whose author was deleted.
+        $authorIds = array_values(array_unique(array_filter(array_map(
+            static fn ($comment): ?int => $comment->getAdminId(),
+            iterator_to_array($comments)
+        ))));
+        $authors = [];
+        if ($authorIds !== []) {
+            foreach (AdminQuery::create()->filterById($authorIds, Criteria::IN)->find() as $author) {
+                $authors[$author->getId()] = $author;
+            }
         }
 
-        $event->add("<td class='text-center'>$counter</td>");
+        $lines = [];
+        foreach ($comments as $comment) {
+            $text = trim((string) $comment->getComment());
+            if ($text === '') {
+                continue;
+            }
+            $admin = $authors[$comment->getAdminId()] ?? null;
+            $lines[] = null === $admin
+                ? $text
+                : '[' . mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname() . '] ' . $text;
+        }
+
+        // Plain text in the title, one comment per line: the tooltip never renders HTML.
+        $badge = $lines === []
+            ? \sprintf('<span class="badge text-bg-warning">%d</span>', $count)
+            : \sprintf(
+                '<span class="badge text-bg-warning" tabindex="0" data-bs-toggle="tooltip" data-bs-custom-class="bo-order-items-tooltip" title="%s">%d</span>',
+                self::escape(implode("\n", $lines)),
+                $count
+            );
+
+        $event->add('<td class="text-center">' . $badge . '</td>');
+    }
+
+    private static function escape(string $text): string
+    {
+        return htmlspecialchars($text, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8');
     }
 
     protected function getParameters(HookRenderEvent $event): array

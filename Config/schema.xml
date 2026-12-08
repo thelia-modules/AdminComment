@@ -13,6 +13,10 @@
         <foreign-key foreignTable="admin" name="fk_admin_comment_admin_id" onDelete="SET NULL" onUpdate="RESTRICT">
             <reference foreign="id" local="admin_id" />
         </foreign-key>
+        <index name="idx_admin_comment_element">
+            <index-column name="element_key" />
+            <index-column name="element_id" />
+        </index>
         <behavior name="timestampable" />
     </table>
 

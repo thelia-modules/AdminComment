@@ -20,6 +20,7 @@ CREATE TABLE `admin_comment`
     `updated_at` DATETIME,
     PRIMARY KEY (`id`),
     INDEX `FI_admin_comment_admin_id` (`admin_id`),
+    INDEX `idx_admin_comment_element` (`element_key`, `element_id`),
     CONSTRAINT `fk_admin_comment_admin_id`
         FOREIGN KEY (`admin_id`)
         REFERENCES `admin` (`id`)

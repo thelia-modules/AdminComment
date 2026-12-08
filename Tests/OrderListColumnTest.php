@@ -1,0 +1,169 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AdminComment\Tests;
+
+use AdminComment\AdminComment as AdminCommentModule;
+use AdminComment\Hook\BackHook;
+use AdminComment\Model\AdminComment;
+use Thelia\Core\Event\Hook\HookRenderEvent;
+use Thelia\Core\Form\TheliaFormFactory;
+use Thelia\Model\Admin;
+use Thelia\Model\Order;
+use Thelia\Test\FixtureFactory;
+use Thelia\Test\IntegrationTestCase;
+
+/**
+ * The column the module adds to the order list: its header, and on each row the number of comments of
+ * the order with the comments themselves on hover, the most recent first.
+ *
+ * Runs on a disposable database (`php bin/test-prepare`): its name ends with `_test`, or is the `test`,
+ * `test_2`… of the Thelia monorepo. Each test is rolled back.
+ */
+final class OrderListColumnTest extends IntegrationTestCase
+{
+    private FixtureFactory $fixtures;
+
+    protected function setUp(): void
+    {
+        $databaseName = $_SERVER['DATABASE_NAME'] ?? getenv('DATABASE_NAME');
+        if (!\is_string($databaseName) || 1 !== preg_match('/(?:_test|^test(?:_\d+)?)$/', $databaseName)) {
+            self::fail(\sprintf('Refusing to run on the database "%s": use a *_test database (or test, test_2… of the Thelia monorepo).', (string) $databaseName));
+        }
+
+        parent::setUp();
+
+        $this->fixtures = $this->createFixtureFactory();
+    }
+
+    public function testTheHeaderIsAHeaderCell(): void
+    {
+        $event = new HookRenderEvent('orders.table-header');
+
+        $this->hook()->onListHeader($event);
+
+        self::assertMatchesRegularExpression('#^<th scope="col" class="text-center">[^<]+</th>$#', $event->dump());
+    }
+
+    public function testTheTwigListGivesTheOrderAsRowIdAndTheCellCountsItsComments(): void
+    {
+        $order = $this->fixtures->order();
+        $author = $this->fixtures->admin(['firstname' => 'Claire', 'lastname' => 'Dupont']);
+        $this->comment($order, $author, 'Called the customer', '2026-12-01 09:00:00');
+        $this->comment($order, $author, 'Parcel sent again', '2026-12-02 10:00:00');
+        $this->comment($this->fixtures->order(), $author, 'Another order', '2026-12-03 10:00:00');
+
+        $cell = $this->row(['row_id' => $order->getId()]);
+
+        self::assertStringStartsWith('<td class="text-center"><span class="badge', $cell);
+        self::assertSame('2', $this->badgeText($cell));
+        self::assertSame("[C. Dupont] Parcel sent again\n[C. Dupont] Called the customer", $this->tooltip($cell), 'The most recent comment comes first.');
+    }
+
+    public function testTheSmartyListGivesTheOrderAsOrderId(): void
+    {
+        $order = $this->fixtures->order();
+        $this->comment($order, $this->fixtures->admin(), 'Checked', '2026-12-01 09:00:00');
+
+        self::assertSame('1', $this->badgeText($this->row(['order_id' => $order->getId(), 'row_id' => 0])));
+    }
+
+    public function testAnOrderWithoutCommentHasAnEmptyCell(): void
+    {
+        self::assertSame('<td class="text-center"></td>', $this->row(['row_id' => $this->fixtures->order()->getId()]));
+        self::assertSame('<td class="text-center"></td>', $this->row([]), 'A row without order still keeps the columns aligned.');
+    }
+
+    public function testACommentWhoseAuthorIsGoneIsListedWithoutAuthorAndAnEmptyOneIsCountedOnly(): void
+    {
+        $order = $this->fixtures->order();
+        $this->comment($order, null, 'Written by a deleted administrator', '2026-12-01 09:00:00');
+        $this->comment($order, $this->fixtures->admin(), '  ', '2026-12-02 09:00:00');
+
+        $cell = $this->row(['row_id' => $order->getId()]);
+
+        self::assertSame('2', $this->badgeText($cell));
+        self::assertSame('Written by a deleted administrator', $this->tooltip($cell));
+    }
+
+    public function testOnlyEmptyCommentsGiveABadgeWithoutTooltip(): void
+    {
+        $order = $this->fixtures->order();
+        $this->comment($order, $this->fixtures->admin(), '', '2026-12-01 09:00:00');
+
+        $cell = $this->row(['row_id' => $order->getId()]);
+
+        self::assertSame('1', $this->badgeText($cell));
+        self::assertStringNotContainsString('data-bs-toggle', $cell);
+    }
+
+    public function testTheCommentsAndTheAuthorAreEscaped(): void
+    {
+        $order = $this->fixtures->order();
+        $author = $this->fixtures->admin(['firstname' => '<b>Eve', 'lastname' => '"><img src=x onerror=alert(1)>']);
+        $this->comment($order, $author, '<script>alert("x")</script> & co', '2026-12-01 09:00:00');
+
+        $cell = $this->row(['row_id' => $order->getId()]);
+
+        self::assertStringNotContainsString('<script', $cell);
+        self::assertStringNotContainsString('<img', $cell);
+        self::assertStringNotContainsString('<b>', $cell);
+        self::assertSame('[<. "><img src=x onerror=alert(1)>] <script>alert("x")</script> & co', $this->tooltip($cell));
+    }
+
+    public function testTheTableHasAnIndexOnTheElementAndAddingItAgainChangesNothing(): void
+    {
+        $connection = $this->getPropelConnection();
+
+        AdminCommentModule::addElementIndex($connection);
+
+        $columns = $connection
+            ->query("SHOW INDEX FROM `admin_comment` WHERE Key_name = '".AdminCommentModule::ELEMENT_INDEX."'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        self::assertNotEmpty($columns);
+        self::assertSame(['element_key', 'element_id'], array_column($columns, 'Column_name'));
+    }
+
+    private function hook(): BackHook
+    {
+        return new BackHook($this->getService(TheliaFormFactory::class));
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private function row(array $arguments): string
+    {
+        $event = new HookRenderEvent('orders.table-row', $arguments);
+
+        $this->hook()->onListRow($event);
+
+        return $event->dump();
+    }
+
+    private function comment(Order $order, ?Admin $author, string $text, string $createdAt): void
+    {
+        (new AdminComment())
+            ->setElementKey('order')
+            ->setElementId($order->getId())
+            ->setAdminId($author?->getId())
+            ->setComment($text)
+            ->setCreatedAt($createdAt)
+            ->save($this->getPropelConnection());
+    }
+
+    private function badgeText(string $cell): string
+    {
+        self::assertSame(1, preg_match('#<span class="badge[^"]*"[^>]*>([^<]*)</span>#', $cell, $match), $cell);
+
+        return $match[1];
+    }
+
+    private function tooltip(string $cell): string
+    {
+        self::assertSame(1, preg_match('# data-bs-toggle="tooltip"[^>]* title="([^"]*)"#', $cell, $match), $cell);
+
+        return html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+    }
+}
