@@ -56,7 +56,7 @@ final class OrderListColumnTest extends IntegrationTestCase
 
         $cell = $this->row(['row_id' => $order->getId()]);
 
-        self::assertStringStartsWith('<td class="text-center"><span class="badge', $cell);
+        self::assertStringStartsWith('<td class="text-center"><span class="badge admin-comment-count" style="background-color: var(--admin-comment-count-bg, var(--bs-orange)); color: var(--admin-comment-count-color, #000)"', $cell, 'An orange badge, black text for contrast.');
         self::assertSame('2', $this->badgeText($cell));
         self::assertSame("[C. Dupont] Parcel sent again\n[C. Dupont] Called the customer", $this->tooltip($cell), 'The most recent comment comes first.');
         self::assertSame(

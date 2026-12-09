@@ -243,10 +243,13 @@ class BackHook extends BaseHook
 
         // The tooltip renders the blocks (data-bs-title, HTML whose texts are escaped, then sanitized by Bootstrap);
         // the title keeps the comments as plain text, one per line, for a browser or a screen reader without it.
+        // Orange, as the counter of the Thelia 2 back office; a theme sets its own colours with the two custom properties.
+        $badgeAttributes = 'class="badge admin-comment-count" style="background-color: var(--admin-comment-count-bg, var(--bs-orange)); color: var(--admin-comment-count-color, #000)"';
         $badge = $lines === []
-            ? \sprintf('<span class="badge text-bg-warning">%d</span>', $count)
+            ? \sprintf('<span %s>%d</span>', $badgeAttributes, $count)
             : \sprintf(
-                '<span class="badge text-bg-warning" tabindex="0" data-bs-toggle="tooltip" data-bs-html="true" data-bs-custom-class="bo-order-items-tooltip" data-bs-title="%s" title="%s">%d</span>',
+                '<span %s tabindex="0" data-bs-toggle="tooltip" data-bs-html="true" data-bs-custom-class="bo-order-items-tooltip" data-bs-title="%s" title="%s">%d</span>',
+                $badgeAttributes,
                 self::escape(implode('', $blocks)),
                 self::escape(implode("\n", $lines)),
                 $count
