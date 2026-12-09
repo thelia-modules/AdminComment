@@ -220,18 +220,15 @@ final class OrderListColumnTest extends IntegrationTestCase
         $document = new \DOMDocument();
         $document->loadHTML('<?xml encoding="UTF-8"><body>'.html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8').'</body>', \LIBXML_NOERROR | \LIBXML_NOWARNING);
         $xpath = new \DOMXPath($document);
-        self::assertSame(0, $xpath->query('//body//*[not(self::div or self::strong or self::small or self::br)]')->length, 'Only the blocks, the author, the date and the line break are markup.');
+        self::assertSame(0, $xpath->query('//body//*[not(self::div or self::strong or self::small)]')->length, 'Only the blocks, their heading, the author and the date are markup.');
 
         $blocks = [];
         foreach ($xpath->query('//body/div') as $block) {
-            $author = $xpath->query('strong', $block)->item(0);
-            // The text of the comment follows the line break of the heading (author, date); a block without heading is text only.
+            $author = $xpath->query('div/strong', $block)->item(0);
+            // The text of the comment is the text of the block, its heading (author, date) apart.
             $text = '';
-            $afterHeading = 0 === $xpath->query('br', $block)->length;
             foreach ($block->childNodes as $node) {
-                if ($node instanceof \DOMElement && 'br' === $node->nodeName) {
-                    $afterHeading = true;
-                } elseif ($afterHeading && $node instanceof \DOMText) {
+                if ($node instanceof \DOMText) {
                     $text .= $node->textContent;
                 }
             }
@@ -252,7 +249,7 @@ final class OrderListColumnTest extends IntegrationTestCase
         $document = new \DOMDocument();
         $document->loadHTML('<?xml encoding="UTF-8"><body>'.html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8').'</body>', \LIBXML_NOERROR | \LIBXML_NOWARNING);
 
-        return array_map(static fn (\DOMNode $node): string => $node->textContent, iterator_to_array((new \DOMXPath($document))->query('//body/div/small')));
+        return array_map(static fn (\DOMNode $node): string => $node->textContent, iterator_to_array((new \DOMXPath($document))->query('//body/div/div/small[contains(@class, "ms-auto")]')));
     }
 
     private function date(string $createdAt): string

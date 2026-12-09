@@ -255,11 +255,12 @@ class BackHook extends BaseHook
             $heading = implode(', ', array_filter([$name, $date], static fn (?string $part): bool => null !== $part));
             $lines[] = $heading === '' ? $text : '[' . $heading . '] ' . $text;
             // One block per comment, a rule above every block but the first: a comment of several paragraphs no
-            // longer runs into the next one. The author in bold, then the date and time of the comment.
+            // longer runs into the next one. A heading line with the author in bold and, on the right, the date and time.
             $blocks[] = '<div' . ($blocks === [] ? '' : ' class="border-top border-secondary mt-2 pt-2"') . '>'
-                . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong>')
-                . (null === $date ? '' : (null === $name ? '' : ' ') . '<small class="opacity-75">' . self::escape($date) . '</small>')
-                . ($heading === '' ? '' : '<br>')
+                . ($heading === '' ? '' : '<div class="d-flex gap-3">'
+                    . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong>')
+                    . (null === $date ? '' : '<small class="ms-auto text-nowrap opacity-75">' . self::escape($date) . '</small>')
+                    . '</div>')
                 . self::escape($text)
                 . '</div>';
         }
