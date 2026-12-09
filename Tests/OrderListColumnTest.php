@@ -9,6 +9,7 @@ use AdminComment\Hook\BackHook;
 use AdminComment\Model\AdminComment;
 use Thelia\Core\Event\Hook\HookRenderEvent;
 use Thelia\Core\Form\TheliaFormFactory;
+use Thelia\Core\Translation\Translator;
 use Thelia\Model\Admin;
 use Thelia\Model\Order;
 use Thelia\Test\FixtureFactory;
@@ -58,7 +59,12 @@ final class OrderListColumnTest extends IntegrationTestCase
 
         self::assertStringStartsWith('<td class="text-center"><span class="badge admin-comment-count" style="background-color: var(--admin-comment-count-bg, var(--bs-orange)); color: var(--admin-comment-count-color, #000)"', $cell, 'An orange badge, black text for contrast.');
         self::assertSame('2', $this->badgeText($cell));
-        self::assertSame("[C. Dupont] Parcel sent again\n[C. Dupont] Called the customer", $this->tooltip($cell), 'The most recent comment comes first.');
+        self::assertSame(
+            '[C. Dupont, '.$this->date('2026-12-02 10:00:00').'] Parcel sent again'."\n".'[C. Dupont, '.$this->date('2026-12-01 09:00:00').'] Called the customer',
+            $this->tooltip($cell),
+            'The most recent comment comes first, with its author, date and time.'
+        );
+        self::assertSame([$this->date('2026-12-02 10:00:00'), $this->date('2026-12-01 09:00:00')], $this->dates($cell), 'Each block gives the date and time of its comment.');
         self::assertSame(
             [[null, 'C. Dupont', 'Parcel sent again'], ['border-top border-secondary mt-2 pt-2', 'C. Dupont', 'Called the customer']],
             $this->blocks($cell),
@@ -124,7 +130,8 @@ final class OrderListColumnTest extends IntegrationTestCase
         $cell = $this->row(['row_id' => $order->getId()]);
 
         self::assertSame('2', $this->badgeText($cell));
-        self::assertSame('Written by a deleted administrator', $this->tooltip($cell));
+        self::assertSame('['.$this->date('2026-12-01 09:00:00').'] Written by a deleted administrator', $this->tooltip($cell));
+        self::assertSame([$this->date('2026-12-01 09:00:00')], $this->dates($cell));
         self::assertSame([[null, null, 'Written by a deleted administrator']], $this->blocks($cell));
     }
 
@@ -150,7 +157,7 @@ final class OrderListColumnTest extends IntegrationTestCase
         self::assertStringNotContainsString('<script', $cell);
         self::assertStringNotContainsString('<img', $cell);
         self::assertStringNotContainsString('<b>', $cell);
-        self::assertSame('[<. "><img src=x onerror=alert(1)>] <script>alert("x")</script> & co', $this->tooltip($cell));
+        self::assertSame('[<. "><img src=x onerror=alert(1)>, '.$this->date('2026-12-01 09:00:00').'] <script>alert("x")</script> & co', $this->tooltip($cell));
         self::assertSame([[null, '<. "><img src=x onerror=alert(1)>', '<script>alert("x")</script> & co']], $this->blocks($cell), 'The texts of the HTML tooltip are text, not markup.');
     }
 
@@ -213,14 +220,18 @@ final class OrderListColumnTest extends IntegrationTestCase
         $document = new \DOMDocument();
         $document->loadHTML('<?xml encoding="UTF-8"><body>'.html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8').'</body>', \LIBXML_NOERROR | \LIBXML_NOWARNING);
         $xpath = new \DOMXPath($document);
-        self::assertSame(0, $xpath->query('//body//*[not(self::div or self::strong or self::br)]')->length, 'Only the blocks, the author and the line break are markup.');
+        self::assertSame(0, $xpath->query('//body//*[not(self::div or self::strong or self::small or self::br)]')->length, 'Only the blocks, the author, the date and the line break are markup.');
 
         $blocks = [];
         foreach ($xpath->query('//body/div') as $block) {
             $author = $xpath->query('strong', $block)->item(0);
+            // The text of the comment follows the line break of the heading (author, date); a block without heading is text only.
             $text = '';
+            $afterHeading = 0 === $xpath->query('br', $block)->length;
             foreach ($block->childNodes as $node) {
-                if ($node instanceof \DOMText) {
+                if ($node instanceof \DOMElement && 'br' === $node->nodeName) {
+                    $afterHeading = true;
+                } elseif ($afterHeading && $node instanceof \DOMText) {
                     $text .= $node->textContent;
                 }
             }
@@ -228,6 +239,25 @@ final class OrderListColumnTest extends IntegrationTestCase
         }
 
         return $blocks;
+    }
+
+    /**
+     * The date and time of each block of the HTML tooltip.
+     *
+     * @return list<string>
+     */
+    private function dates(string $cell): array
+    {
+        self::assertSame(1, preg_match('# data-bs-title="([^"]*)"#', $cell, $match), $cell);
+        $document = new \DOMDocument();
+        $document->loadHTML('<?xml encoding="UTF-8"><body>'.html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8').'</body>', \LIBXML_NOERROR | \LIBXML_NOWARNING);
+
+        return array_map(static fn (\DOMNode $node): string => $node->textContent, iterator_to_array((new \DOMXPath($document))->query('//body/div/small')));
+    }
+
+    private function date(string $createdAt): string
+    {
+        return BackHook::tooltipDate(new \DateTime($createdAt), Translator::getInstance()->getLocale());
     }
 
     private function tooltip(string $cell): string

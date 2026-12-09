@@ -230,6 +230,7 @@ class BackHook extends BaseHook
         $lines = [];
         $blocks = [];
         $older = 0;
+        $locale = Translator::getInstance()->getLocale();
         foreach ($comments as $comment) {
             $text = trim((string) $comment->getComment());
             if ($text === '') {
@@ -249,11 +250,16 @@ class BackHook extends BaseHook
             $name = null === $admin
                 ? null
                 : mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname();
-            $lines[] = null === $name ? $text : '[' . $name . '] ' . $text;
+            $createdAt = $comment->getCreatedAt();
+            $date = $createdAt instanceof \DateTimeInterface ? self::tooltipDate($createdAt, $locale) : null;
+            $heading = implode(', ', array_filter([$name, $date], static fn (?string $part): bool => null !== $part));
+            $lines[] = $heading === '' ? $text : '[' . $heading . '] ' . $text;
             // One block per comment, a rule above every block but the first: a comment of several paragraphs no
-            // longer runs into the next one.
+            // longer runs into the next one. The author in bold, then the date and time of the comment.
             $blocks[] = '<div' . ($blocks === [] ? '' : ' class="border-top border-secondary mt-2 pt-2"') . '>'
-                . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong><br>')
+                . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong>')
+                . (null === $date ? '' : (null === $name ? '' : ' ') . '<small class="opacity-75">' . self::escape($date) . '</small>')
+                . ($heading === '' ? '' : '<br>')
                 . self::escape($text)
                 . '</div>';
         }
@@ -282,6 +288,18 @@ class BackHook extends BaseHook
             );
 
         $event->add('<td class="text-center">' . $badge . '</td>');
+    }
+
+    /**
+     * Date and time of a comment in the tooltip, in the short format of the back office language
+     * (27/08/2026 10:34 in French, 8/27/26, 10:34 AM in English).
+     */
+    public static function tooltipDate(\DateTimeInterface $date, string $locale): string
+    {
+        $formatter = new \IntlDateFormatter($locale, \IntlDateFormatter::SHORT, \IntlDateFormatter::SHORT, $date->getTimezone());
+        $formatted = $formatter->format($date);
+
+        return false === $formatted ? $date->format('Y-m-d H:i') : $formatted;
     }
 
     private static function escape(string $text): string
