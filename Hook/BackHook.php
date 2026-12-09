@@ -222,22 +222,32 @@ class BackHook extends BaseHook
         }
 
         $lines = [];
+        $blocks = [];
         foreach ($comments as $comment) {
             $text = trim((string) $comment->getComment());
             if ($text === '') {
                 continue;
             }
             $admin = $authors[$comment->getAdminId()] ?? null;
-            $lines[] = null === $admin
-                ? $text
-                : '[' . mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname() . '] ' . $text;
+            $name = null === $admin
+                ? null
+                : mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname();
+            $lines[] = null === $name ? $text : '[' . $name . '] ' . $text;
+            // One block per comment, a rule above every block but the first: a comment of several paragraphs no
+            // longer runs into the next one.
+            $blocks[] = '<div' . ($blocks === [] ? '' : ' class="border-top border-secondary mt-2 pt-2"') . '>'
+                . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong><br>')
+                . self::escape($text)
+                . '</div>';
         }
 
-        // Plain text in the title, one comment per line: the tooltip never renders HTML.
+        // The tooltip renders the blocks (data-bs-title, HTML whose texts are escaped, then sanitized by Bootstrap);
+        // the title keeps the comments as plain text, one per line, for a browser or a screen reader without it.
         $badge = $lines === []
             ? \sprintf('<span class="badge text-bg-warning">%d</span>', $count)
             : \sprintf(
-                '<span class="badge text-bg-warning" tabindex="0" data-bs-toggle="tooltip" data-bs-custom-class="bo-order-items-tooltip" title="%s">%d</span>',
+                '<span class="badge text-bg-warning" tabindex="0" data-bs-toggle="tooltip" data-bs-html="true" data-bs-custom-class="bo-order-items-tooltip" data-bs-title="%s" title="%s">%d</span>',
+                self::escape(implode('', $blocks)),
                 self::escape(implode("\n", $lines)),
                 $count
             );

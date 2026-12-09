@@ -59,6 +59,24 @@ final class OrderListColumnTest extends IntegrationTestCase
         self::assertStringStartsWith('<td class="text-center"><span class="badge', $cell);
         self::assertSame('2', $this->badgeText($cell));
         self::assertSame("[C. Dupont] Parcel sent again\n[C. Dupont] Called the customer", $this->tooltip($cell), 'The most recent comment comes first.');
+        self::assertSame(
+            [[null, 'C. Dupont', 'Parcel sent again'], ['border-top border-secondary mt-2 pt-2', 'C. Dupont', 'Called the customer']],
+            $this->blocks($cell),
+            'The tooltip shows one block per comment, a rule above every block but the first.'
+        );
+    }
+
+    public function testACommentOfSeveralParagraphsStaysInItsOwnBlock(): void
+    {
+        $order = $this->fixtures->order();
+        $author = $this->fixtures->admin(['firstname' => 'Claire', 'lastname' => 'Dupont']);
+        $this->comment($order, $author, "Hello,\n\nCould you ship it on Monday?\n\nRegards", '2026-12-01 09:00:00');
+        $this->comment($order, $author, 'Shipped', '2026-12-02 09:00:00');
+
+        self::assertSame(
+            [[null, 'C. Dupont', 'Shipped'], ['border-top border-secondary mt-2 pt-2', 'C. Dupont', "Hello,\n\nCould you ship it on Monday?\n\nRegards"]],
+            $this->blocks($this->row(['row_id' => $order->getId()]))
+        );
     }
 
     public function testTheSmartyListGivesTheOrderAsOrderId(): void
@@ -85,6 +103,7 @@ final class OrderListColumnTest extends IntegrationTestCase
 
         self::assertSame('2', $this->badgeText($cell));
         self::assertSame('Written by a deleted administrator', $this->tooltip($cell));
+        self::assertSame([[null, null, 'Written by a deleted administrator']], $this->blocks($cell));
     }
 
     public function testOnlyEmptyCommentsGiveABadgeWithoutTooltip(): void
@@ -110,6 +129,7 @@ final class OrderListColumnTest extends IntegrationTestCase
         self::assertStringNotContainsString('<img', $cell);
         self::assertStringNotContainsString('<b>', $cell);
         self::assertSame('[<. "><img src=x onerror=alert(1)>] <script>alert("x")</script> & co', $this->tooltip($cell));
+        self::assertSame([[null, '<. "><img src=x onerror=alert(1)>', '<script>alert("x")</script> & co']], $this->blocks($cell), 'The texts of the HTML tooltip are text, not markup.');
     }
 
     public function testTheTableHasAnIndexOnTheElementAndAddingItAgainChangesNothing(): void
@@ -158,6 +178,34 @@ final class OrderListColumnTest extends IntegrationTestCase
         self::assertSame(1, preg_match('#<span class="badge[^"]*"[^>]*>([^<]*)</span>#', $cell, $match), $cell);
 
         return $match[1];
+    }
+
+    /**
+     * The blocks of the HTML tooltip, each as [class, author, text], after checking it holds no element but its own.
+     *
+     * @return list<array{0: ?string, 1: ?string, 2: string}>
+     */
+    private function blocks(string $cell): array
+    {
+        self::assertSame(1, preg_match('# data-bs-html="true"[^>]* data-bs-title="([^"]*)"#', $cell, $match), $cell);
+        $document = new \DOMDocument();
+        $document->loadHTML('<?xml encoding="UTF-8"><body>'.html_entity_decode($match[1], \ENT_QUOTES | \ENT_HTML5, 'UTF-8').'</body>', \LIBXML_NOERROR | \LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($document);
+        self::assertSame(0, $xpath->query('//body//*[not(self::div or self::strong or self::br)]')->length, 'Only the blocks, the author and the line break are markup.');
+
+        $blocks = [];
+        foreach ($xpath->query('//body/div') as $block) {
+            $author = $xpath->query('strong', $block)->item(0);
+            $text = '';
+            foreach ($block->childNodes as $node) {
+                if ($node instanceof \DOMText) {
+                    $text .= $node->textContent;
+                }
+            }
+            $blocks[] = [$block->hasAttribute('class') ? $block->getAttribute('class') : null, $author?->textContent, $text];
+        }
+
+        return $blocks;
     }
 
     private function tooltip(string $cell): string
