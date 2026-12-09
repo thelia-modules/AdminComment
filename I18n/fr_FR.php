@@ -1,6 +1,8 @@
 <?php
 
 return array(
+    '+ 1 older comment on the order page' => '+ 1 commentaire plus ancien sur la fiche commande',
+    '+ %count older comments on the order page' => '+ %count commentaires plus anciens sur la fiche commande',
     'Admin Comments' => 'Commentaires Admin',
     'Admin Id' => 'Id Admin',
     'Comment' => 'Commentaire',

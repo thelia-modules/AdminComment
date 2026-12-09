@@ -79,6 +79,28 @@ final class OrderListColumnTest extends IntegrationTestCase
         );
     }
 
+    public function testTheTooltipShowsTheMostRecentCommentsCutAndSaysHowManyOlderOnesThereAre(): void
+    {
+        $order = $this->fixtures->order();
+        $author = $this->fixtures->admin(['firstname' => 'Claire', 'lastname' => 'Dupont']);
+        for ($day = 1; $day <= BackHook::TOOLTIP_COMMENTS + 2; ++$day) {
+            $this->comment($order, $author, 'Comment of day '.$day, \sprintf('2026-12-%02d 09:00:00', $day));
+        }
+        $this->comment($order, $author, str_repeat('a', BackHook::TOOLTIP_COMMENT_LENGTH + 100), '2026-12-20 09:00:00');
+
+        $cell = $this->row(['row_id' => $order->getId()]);
+        $blocks = $this->blocks($cell);
+
+        self::assertSame((string) (BackHook::TOOLTIP_COMMENTS + 3), $this->badgeText($cell), 'The badge still counts every comment.');
+        self::assertCount(BackHook::TOOLTIP_COMMENTS + 1, $blocks, 'The most recent comments, then the notice.');
+        self::assertSame(str_repeat('a', BackHook::TOOLTIP_COMMENT_LENGTH).'…', $blocks[0][2], 'A long comment is cut.');
+        self::assertSame('Comment of day 7', $blocks[1][2]);
+        self::assertSame('Comment of day 4', $blocks[BackHook::TOOLTIP_COMMENTS - 1][2]);
+        self::assertSame('border-top border-secondary mt-2 pt-2 fst-italic', $blocks[BackHook::TOOLTIP_COMMENTS][0]);
+        self::assertStringContainsString('3', $blocks[BackHook::TOOLTIP_COMMENTS][2], 'The notice gives the number of older comments.');
+        self::assertStringEndsWith($blocks[BackHook::TOOLTIP_COMMENTS][2], $this->tooltip($cell), 'The plain-text title ends with the same notice.');
+    }
+
     public function testTheSmartyListGivesTheOrderAsOrderId(): void
     {
         $order = $this->fixtures->order();
