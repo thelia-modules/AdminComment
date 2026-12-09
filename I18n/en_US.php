@@ -1,6 +1,8 @@
 <?php
 
 return array(
+    '+ 1 older comment on the order page' => '+ 1 older comment on the order page',
+    '+ %count older comments on the order page' => '+ %count older comments on the order page',
     'Admin Comments' => 'Admin Comments',
     'Admin Id' => 'Admin Id',
     'Comment' => 'Comment',

@@ -29,6 +29,12 @@ use Thelia\Core\Translation\Translator;
 
 class BackHook extends BaseHook
 {
+    /** Comments shown in the tooltip of the order list, the most recent first. */
+    public const TOOLTIP_COMMENTS = 5;
+
+    /** Characters of a comment shown in that tooltip; a longer one is cut and ends with an ellipsis. */
+    public const TOOLTIP_COMMENT_LENGTH = 300;
+
     public function __construct(
         private readonly TheliaFormFactory $formFactory,
         ?EventDispatcherInterface $dispatcher = null,
@@ -222,27 +228,79 @@ class BackHook extends BaseHook
         }
 
         $lines = [];
+        $blocks = [];
+        $older = 0;
+        $locale = Translator::getInstance()->getLocale();
         foreach ($comments as $comment) {
             $text = trim((string) $comment->getComment());
             if ($text === '') {
                 continue;
             }
+            // The most recent comments only, each cut to a few lines: the tooltip stays within the screen, and a
+            // last line says how many older comments the order page holds.
+            if (\count($blocks) === self::TOOLTIP_COMMENTS) {
+                ++$older;
+
+                continue;
+            }
+            if (mb_strlen($text) > self::TOOLTIP_COMMENT_LENGTH) {
+                $text = rtrim(mb_substr($text, 0, self::TOOLTIP_COMMENT_LENGTH)) . '…';
+            }
             $admin = $authors[$comment->getAdminId()] ?? null;
-            $lines[] = null === $admin
-                ? $text
-                : '[' . mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname() . '] ' . $text;
+            $name = null === $admin
+                ? null
+                : mb_substr((string) $admin->getFirstname(), 0, 1) . '. ' . $admin->getLastname();
+            $createdAt = $comment->getCreatedAt();
+            $date = $createdAt instanceof \DateTimeInterface ? self::tooltipDate($createdAt, $locale) : null;
+            $heading = implode(', ', array_filter([$name, $date], static fn (?string $part): bool => null !== $part));
+            $lines[] = $heading === '' ? $text : '[' . $heading . '] ' . $text;
+            // One block per comment, a rule above every block but the first: a comment of several paragraphs no
+            // longer runs into the next one. A heading line with the author in bold and, on the right, the date and time.
+            $blocks[] = '<div' . ($blocks === [] ? '' : ' class="border-top border-secondary mt-2 pt-2"') . '>'
+                . ($heading === '' ? '' : '<div class="d-flex gap-3">'
+                    . (null === $name ? '' : '<strong>' . self::escape($name) . '</strong>')
+                    . (null === $date ? '' : '<small class="ms-auto text-nowrap opacity-75">' . self::escape($date) . '</small>')
+                    . '</div>')
+                . self::escape($text)
+                . '</div>';
+        }
+        if ($older > 0) {
+            $notice = Translator::getInstance()->trans(
+                $older === 1 ? '+ 1 older comment on the order page' : '+ %count older comments on the order page',
+                ['%count' => $older],
+                AdminComment::MESSAGE_DOMAIN
+            );
+            $lines[] = $notice;
+            $blocks[] = '<div class="border-top border-secondary mt-2 pt-2 fst-italic">' . self::escape($notice) . '</div>';
         }
 
-        // Plain text in the title, one comment per line: the tooltip never renders HTML.
+        // The tooltip renders the blocks (data-bs-title, HTML whose texts are escaped, then sanitized by Bootstrap);
+        // the title keeps the comments as plain text, one per line, for a browser or a screen reader without it.
+        // Orange, as the counter of the Thelia 2 back office; a theme sets its own colours with the two custom properties.
+        $badgeAttributes = 'class="badge admin-comment-count" style="background-color: var(--admin-comment-count-bg, var(--bs-orange)); color: var(--admin-comment-count-color, #000)"';
         $badge = $lines === []
-            ? \sprintf('<span class="badge text-bg-warning">%d</span>', $count)
+            ? \sprintf('<span %s>%d</span>', $badgeAttributes, $count)
             : \sprintf(
-                '<span class="badge text-bg-warning" tabindex="0" data-bs-toggle="tooltip" data-bs-custom-class="bo-order-items-tooltip" title="%s">%d</span>',
+                '<span %s tabindex="0" data-bs-toggle="tooltip" data-bs-html="true" data-bs-custom-class="bo-order-items-tooltip" data-bs-title="%s" title="%s">%d</span>',
+                $badgeAttributes,
+                self::escape(implode('', $blocks)),
                 self::escape(implode("\n", $lines)),
                 $count
             );
 
         $event->add('<td class="text-center">' . $badge . '</td>');
+    }
+
+    /**
+     * Date and time of a comment in the tooltip, in the short format of the back office language
+     * (27/08/2026 10:34 in French, 8/27/26, 10:34 AM in English).
+     */
+    public static function tooltipDate(\DateTimeInterface $date, string $locale): string
+    {
+        $formatter = new \IntlDateFormatter($locale, \IntlDateFormatter::SHORT, \IntlDateFormatter::SHORT, $date->getTimezone());
+        $formatted = $formatter->format($date);
+
+        return false === $formatted ? $date->format('Y-m-d H:i') : $formatted;
     }
 
     private static function escape(string $text): string
